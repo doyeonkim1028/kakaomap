@@ -12,7 +12,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 // 브라우저에 내려줄 수 있는 파일만 허용 (.env 등은 절대 서빙하지 않음)
 const PUBLIC = new Set(['/index.html']);
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
   if (url.pathname === '/api/bus') {
@@ -34,4 +34,19 @@ createServer(async (req, res) => {
     res.writeHead(404);
     res.end('Not found');
   }
-}).listen(PORT, () => console.log(`http://localhost:${PORT}`));
+});
+
+// 포트가 이미 쓰이고 있으면 다음 번호로 넘어가며 빈 포트를 찾는다
+function listen(port, triesLeft = 20) {
+  server.once('error', (err) => {
+    if (err.code === 'EADDRINUSE' && triesLeft > 0) {
+      console.log(`${port}번 포트가 사용 중이라 ${port + 1}번으로 시도해요...`);
+      listen(port + 1, triesLeft - 1);
+    } else {
+      throw err;
+    }
+  });
+  server.listen(port);
+}
+server.once('listening', () => console.log(`\n  열기: http://localhost:${server.address().port}\n`));
+listen(PORT);
