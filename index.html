@@ -79,8 +79,6 @@
 
   <details class="card settings" id="settings">
     <summary>설정</summary>
-    <label for="key">공공데이터포털 서비스키 (서울시 버스도착정보)</label>
-    <input id="key" type="password" placeholder="일반 인증키 (Encoding 또는 Decoding)" autocomplete="off">
     <label for="interval">자동 새로고침 간격</label>
     <select id="interval">
       <option value="20">20초</option>
@@ -88,24 +86,22 @@
       <option value="60">1분</option>
     </select>
     <div class="btns">
-      <button class="primary" id="save">저장하고 조회</button>
+      <button class="primary" id="save">저장</button>
       <button class="ghost" id="reset">정류장 다시 찾기</button>
     </div>
     <div class="hint">
-      키는 이 브라우저(localStorage)에만 저장돼요.<br>
+      서비스키는 서버(.env 또는 Vercel 환경변수)에만 있고 브라우저로 내려오지 않아요.<br>
       개발계정 키는 하루 호출 횟수가 정해져 있어요. 한 방향만 고정하면 호출 수가 절반으로 줄어요.
       탭이 안 보일 때는 자동으로 조회를 멈춰요.
     </div>
   </details>
 </main>
 
-<script src="config.js"></script>
 <script>
+// 버스 API는 항상 서버의 /api/bus(로컬: server.js, 배포: Vercel 함수)를 거친다.
+// 서비스키는 서버에서만 읽으므로 이 파일에는 키가 없다.
 const ROUTE = '502';
 const STATION_NAME = '이수교';
-const API = 'http://ws.bus.go.kr/api/rest';
-// 기본 키는 config.js(깃에 올리지 않음)에서 읽음. 설정에서 저장한 키가 있으면 그 키를 우선 사용
-const DEFAULT_KEY = (window.BUS_CONFIG && window.BUS_CONFIG.key) || '';
 // 미리 확인한 정류장 (이수교 22225, 502번은 한국은행·신세계 방면만 정차)
 const DEFAULT_STOPS = [{ arsId: '22225', stNm: '이수교', nxtStn: '동작대교전망카페', adirection: '한국은행.신세계' }];
 const CONGESTION = { '3': '여유', '4': '보통', '5': '혼잡', '6': '매우혼잡' };
@@ -117,8 +113,6 @@ const localStorage = (() => {
   catch { const m = {}; return { getItem: k => m[k] ?? null, setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; } }; }
 })();
 const store = {
-  get key() { return localStorage.getItem('busKey') || DEFAULT_KEY; },
-  set key(v) { localStorage.setItem('busKey', v); },
   get interval() { return Number(localStorage.getItem('busInterval') || 30); },
   set interval(v) { localStorage.setItem('busInterval', String(v)); },
   get stops() {
@@ -136,22 +130,9 @@ let tick = null;
 let lastFetch = 0;
 let arrivals = [];
 
-function keyParam() {
-  const k = store.key.trim();
-  // Encoding 키(이미 % 인코딩됨)는 그대로, Decoding 키는 인코딩해서 사용
-  return k.includes('%') ? k : encodeURIComponent(k);
-}
-
-// 서버로 열린 경우(로컬 server.js, Netlify, Vercel): /api/bus가 .env의 키로 대신 호출한다.
-// 파일을 더블클릭해서 연 경우에만 config.js의 키로 직접 호출한다.
-const USE_PROXY = location.protocol !== 'file:';
-
 async function call(path, params) {
   const qs = Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
-  const url = USE_PROXY
-    ? `/api/bus?op=${path.split('/').pop()}&${qs}`
-    : `${API}/${path}?serviceKey=${keyParam()}&resultType=json&${qs}`;
-  const res = await fetch(url);
+  const res = await fetch(`/api/bus?op=${path.split('/').pop()}&${qs}`);
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) throw new Error(data?.message || `HTTP ${res.status}`);
   const h = data.msgHeader;
@@ -176,9 +157,10 @@ async function discoverStops() {
 }
 
 async function refresh() {
-  if (!USE_PROXY && !store.key) {
-    $('updated').textContent = '서비스키를 입력해 주세요';
-    $('settings').open = true;
+  if (location.protocol === 'file:') {
+    $('updated').textContent = '파일로 열면 동작하지 않아요';
+    $('status').textContent = '폴더에서 npm start를 실행한 뒤 http://localhost:3000 으로 열어 주세요.';
+    $('status').className = 'status error';
     return;
   }
   $('status').textContent = '조회 중…';
@@ -196,9 +178,6 @@ async function refresh() {
   } catch (e) {
     $('status').textContent = `오류: ${e.message}`;
     $('status').className = 'status error';
-    if (e instanceof TypeError && !USE_PROXY) {
-      $('status').textContent += ' (네트워크 문제이거나 https 페이지에서 열었을 수 있어요. 파일을 직접 열거나 http로 열어 주세요.)';
-    }
   }
 }
 
@@ -253,6 +232,7 @@ function render() {
 function start() {
   stop();
   refresh();
+  if (location.protocol === 'file:') return; // 안내 문구만 보여주고 자동 갱신은 하지 않음
   timer = setInterval(refresh, store.interval * 1000);
   tick = setInterval(() => { if (lastFetch) render(); }, 1000);
 }
@@ -266,7 +246,6 @@ $('list').addEventListener('click', (e) => {
 });
 
 $('save').addEventListener('click', () => {
-  store.key = $('key').value.trim();
   store.interval = $('interval').value;
   $('settings').open = false;
   start();
@@ -282,7 +261,6 @@ document.addEventListener('visibilitychange', () => {
   document.hidden ? stop() : start();
 });
 
-$('key').value = store.key;
 $('interval').value = String(store.interval);
 start();
 </script>

@@ -1,5 +1,0 @@
-{
-  "functions": {
-    "api/bus.js": { "includeFiles": ".env" }
-  }
-}
