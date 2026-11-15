@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이수교 · 502번 실시간 도착</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #fff; --text: #1a1a1a; --sub: #6b7280;
+    --line: #e5e7eb; --accent: #2563eb; --bus: #3d5bab; --warn: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111318; --card: #1b1e25; --text: #f3f4f6; --sub: #9ca3af; --line: #2a2e37; --accent: #60a5fa; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  main { max-width: 480px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .badge {
+    background: var(--bus); color: #fff; font-weight: 800; font-size: 22px;
+    padding: 6px 14px; border-radius: 10px;
+  }
+  h1 { font-size: 20px; margin: 0; }
+  .meta { color: var(--sub); font-size: 13px; margin-top: 2px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 16px; margin-bottom: 12px;
+  }
+  .dir { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .dir-name { font-weight: 700; font-size: 15px; }
+  .ars { color: var(--sub); font-size: 12px; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0 0; }
+  .row + .row { border-top: 1px dashed var(--line); margin-top: 12px; }
+  .label { color: var(--sub); font-size: 13px; }
+  .time { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .time.soon { color: var(--warn); }
+  .time.small { font-size: 18px; font-weight: 600; color: var(--sub); }
+  .detail { color: var(--sub); font-size: 13px; text-align: right; margin-top: 2px; }
+  .pin {
+    border: 1px solid var(--line); background: transparent; color: var(--sub);
+    border-radius: 8px; font-size: 12px; padding: 3px 8px; cursor: pointer;
+  }
+  .pin.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .status { font-size: 13px; color: var(--sub); text-align: center; margin: 8px 0 16px; }
+  .error { color: var(--warn); }
+  .settings summary { cursor: pointer; color: var(--sub); font-size: 14px; }
+  .settings label { display: block; font-size: 13px; color: var(--sub); margin: 12px 0 4px; }
+  .settings input, .settings select {
+    width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); font-size: 14px;
+  }
+  .btns { display: flex; gap: 8px; margin-top: 12px; }
+  button.primary {
+    flex: 1; padding: 10px; border: 0; border-radius: 8px;
+    background: var(--accent); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  button.ghost {
+    padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px;
+    background: transparent; color: var(--text); font-size: 14px; cursor: pointer;
+  }
+  .hint { font-size: 12px; color: var(--sub); line-height: 1.5; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="badge">502</div>
+    <div>
+      <h1>이수교 정류장</h1>
+      <div class="meta" id="updated">불러오는 중…</div>
+    </div>
+  </header>
+
+  <div id="list"></div>
+  <div class="status" id="status"></div>
+
+  <details class="card settings" id="settings">
+    <summary>설정</summary>
+    <label for="key">공공데이터포털 서비스키 (서울시 버스도착정보)</label>
+    <input id="key" type="password" placeholder="일반 인증키 (Encoding 또는 Decoding)" autocomplete="off">
+    <label for="interval">자동 새로고침 간격</label>
+    <select id="interval">
+      <option value="20">20초</option>
+      <option value="30">30초</option>
+      <option value="60">1분</option>
+    </select>
+    <div class="btns">
+      <button class="primary" id="save">저장하고 조회</button>
+      <button class="ghost" id="reset">정류장 다시 찾기</button>
+    </div>
+    <div class="hint">
+      키는 이 브라우저(localStorage)에만 저장돼요.<br>
+      개발계정 키는 하루 호출 횟수가 정해져 있어요. 한 방향만 고정하면 호출 수가 절반으로 줄어요.
+      탭이 안 보일 때는 자동으로 조회를 멈춰요.
+    </div>
+  </details>
+</main>
+
+<script src="config.js"></script>
+<script>
+const ROUTE = '502';
+const STATION_NAME = '이수교';
+const API = 'http://ws.bus.go.kr/api/rest';
+// 기본 키는 config.js(깃에 올리지 않음)에서 읽음. 설정에서 저장한 키가 있으면 그 키를 우선 사용
+const DEFAULT_KEY = (window.BUS_CONFIG && window.BUS_CONFIG.key) || '';
+// 미리 확인한 정류장 (이수교 22225, 502번은 한국은행·신세계 방면만 정차)
+const DEFAULT_STOPS = [{ arsId: '22225', stNm: '이수교', nxtStn: '동작대교전망카페', adirection: '한국은행.신세계' }];
+const CONGESTION = { '3': '여유', '4': '보통', '5': '혼잡', '6': '매우혼잡' };
+
+const $ = (id) => document.getElementById(id);
+// localStorage를 못 쓰는 환경(일부 미리보기 등)에서는 메모리에만 저장
+const localStorage = (() => {
+  try { const s = window.localStorage; s.getItem('x'); return s; }
+  catch { const m = {}; return { getItem: k => m[k] ?? null, setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; } }; }
+})();
+const store = {
+  get key() { return localStorage.getItem('busKey') || DEFAULT_KEY; },
+  set key(v) { localStorage.setItem('busKey', v); },
+  get interval() { return Number(localStorage.getItem('busInterval') || 30); },
+  set interval(v) { localStorage.setItem('busInterval', String(v)); },
+  get stops() {
+    const v = localStorage.getItem('busStops');
+    if (v === 'search') return null; // '정류장 다시 찾기'를 누른 경우 이름 검색
+    try { return JSON.parse(v) || DEFAULT_STOPS; } catch { return DEFAULT_STOPS; }
+  },
+  set stops(v) { localStorage.setItem('busStops', v ? JSON.stringify(v) : 'search'); },
+  get pinned() { return localStorage.getItem('busPinned') || ''; },
+  set pinned(v) { v ? localStorage.setItem('busPinned', v) : localStorage.removeItem('busPinned'); },
+};
+
+let timer = null;
+let tick = null;
+let lastFetch = 0;
+let arrivals = [];
+
+function keyParam() {
+  const k = store.key.trim();
+  // Encoding 키(이미 % 인코딩됨)는 그대로, Decoding 키는 인코딩해서 사용
+  return k.includes('%') ? k : encodeURIComponent(k);
+}
+
+async function call(path, params) {
+  const qs = Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+  const res = await fetch(`${API}/${path}?serviceKey=${keyParam()}&resultType=json&${qs}`);
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw new Error(data?.message || `HTTP ${res.status}`);
+  const h = data.msgHeader;
+  if (h && h.headerCd !== '0' && h.headerCd !== '4') throw new Error(h.headerMsg || 'API 오류');
+  const items = data.msgBody?.itemList;
+  return !items ? [] : Array.isArray(items) ? items : [items];
+}
+
+// 이름으로 정류장을 찾고, 502번이 서는 정류장(방향별)만 남긴다
+async function discoverStops() {
+  const found = await call('stationinfo/getStationByName', { stSrch: STATION_NAME });
+  const candidates = found.filter(s => s.stNm && s.stNm.replace(/\s/g, '').startsWith(STATION_NAME) && s.arsId && s.arsId !== '0');
+  const checks = await Promise.all(candidates.map(async s => {
+    const list = await call('stationinfo/getStationByUid', { arsId: s.arsId }).catch(() => []);
+    const bus = list.find(b => b.rtNm === ROUTE);
+    return bus ? { arsId: s.arsId, stNm: s.stNm, nxtStn: bus.nxtStn, adirection: bus.adirection } : null;
+  }));
+  const stops = checks.filter(Boolean);
+  if (!stops.length) throw new Error(`'${STATION_NAME}'에서 ${ROUTE}번이 서는 정류장을 찾지 못했어요.`);
+  store.stops = stops;
+  return stops;
+}
+
+async function refresh() {
+  if (!store.key) {
+    $('updated').textContent = '서비스키를 입력해 주세요';
+    $('settings').open = true;
+    return;
+  }
+  $('status').textContent = '조회 중…';
+  $('status').className = 'status';
+  try {
+    const stops = store.stops || await discoverStops();
+    const targets = store.pinned ? stops.filter(s => s.arsId === store.pinned) : stops;
+    arrivals = await Promise.all(targets.map(async s => {
+      const list = await call('stationinfo/getStationByUid', { arsId: s.arsId });
+      return { stop: s, bus: list.find(b => b.rtNm === ROUTE) || null };
+    }));
+    lastFetch = Date.now();
+    $('status').textContent = '';
+    render();
+  } catch (e) {
+    $('status').textContent = `오류: ${e.message}`;
+    $('status').className = 'status error';
+    if (e instanceof TypeError) {
+      $('status').textContent += ' (네트워크 문제이거나 https 페이지에서 열었을 수 있어요. 파일을 직접 열거나 http로 열어 주세요.)';
+    }
+  }
+}
+
+function fmt(sec) {
+  if (sec <= 60) return '곧 도착';
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return `${m}분 ${String(s).padStart(2, '0')}초`;
+}
+
+// API가 준 남은 시간(traTime)에서 경과 시간을 빼서 초 단위로 카운트다운
+function arrivalCell(bus, n) {
+  const msg = bus[`arrmsg${n}`] || '';
+  const tra = Number(bus[`traTime${n}`] || 0);
+  const label = n === 1 ? '첫 번째 버스' : '두 번째 버스';
+  // 예: "[막차] 35분후[22번째 전]" → "22번째 전"
+  const stopsAway = (msg.match(/\[([^\]]*번째[^\]]*)\]/) || [])[1] || '';
+  const extra = [stopsAway, CONGESTION[bus[`congestion${n}`]] || '', bus[`isLast${n}`] === '1' ? '막차' : '', bus[`isFullFlag${n}`] === '1' ? '만차' : '']
+    .filter(Boolean).join(' · ');
+
+  let main, cls = 'time';
+  if (tra > 0) {
+    const left = Math.max(0, tra - Math.floor((Date.now() - lastFetch) / 1000));
+    main = fmt(left);
+    if (left <= 120) cls += ' soon';
+  } else {
+    main = msg.replace(/\[.*?\]/g, '').trim() || '정보 없음';
+    cls += main.includes('곧') ? ' soon' : ' small';
+  }
+  return `<div class="row"><div class="label">${label}</div>
+    <div><div class="${cls}">${main}</div>${extra ? `<div class="detail">${extra}</div>` : ''}</div></div>`;
+}
+
+function render() {
+  const stops = store.stops || [];
+  $('list').innerHTML = arrivals.map(({ stop, bus }) => {
+    const dir = stop.adirection ? `${stop.adirection} 방면` : `${stop.nxtStn} 방향`;
+    const pinned = store.pinned === stop.arsId;
+    const pinBtn = stops.length > 1
+      ? `<button class="pin ${pinned ? 'on' : ''}" data-ars="${stop.arsId}">${pinned ? '고정됨' : '이 방향만'}</button>` : '';
+    const body = bus ? arrivalCell(bus, 1) + arrivalCell(bus, 2)
+      : '<div class="row"><div class="label">현재 도착 정보가 없어요</div></div>';
+    return `<div class="card">
+      <div class="dir"><div><div class="dir-name">${dir}</div>
+        <div class="ars">${stop.stNm} · ${stop.arsId} · 다음 ${stop.nxtStn || '-'}</div></div>${pinBtn}</div>
+      ${body}</div>`;
+  }).join('');
+
+  const ago = Math.floor((Date.now() - lastFetch) / 1000);
+  $('updated').textContent = `${ago}초 전 갱신 · ${store.interval}초마다 자동 새로고침`;
+}
+
+function start() {
+  stop();
+  refresh();
+  timer = setInterval(refresh, store.interval * 1000);
+  tick = setInterval(() => { if (lastFetch) render(); }, 1000);
+}
+function stop() { clearInterval(timer); clearInterval(tick); }
+
+$('list').addEventListener('click', (e) => {
+  const btn = e.target.closest('.pin');
+  if (!btn) return;
+  store.pinned = store.pinned === btn.dataset.ars ? '' : btn.dataset.ars;
+  start();
+});
+
+$('save').addEventListener('click', () => {
+  store.key = $('key').value.trim();
+  store.interval = $('interval').value;
+  $('settings').open = false;
+  start();
+});
+
+$('reset').addEventListener('click', () => {
+  store.stops = null;
+  store.pinned = '';
+  start();
+});
+
+document.addEventListener('visibilitychange', () => {
+  document.hidden ? stop() : start();
+});
+
+$('key').value = store.key;
+$('interval').value = String(store.interval);
+start();
+</script>
+</body>
+</html>
