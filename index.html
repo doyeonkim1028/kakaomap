@@ -142,8 +142,9 @@ function keyParam() {
   return k.includes('%') ? k : encodeURIComponent(k);
 }
 
-// https로 배포된 경우(Vercel/Netlify): http API를 직접 못 부르므로 서버 함수(/api/bus)를 거친다
-const USE_PROXY = location.protocol === 'https:';
+// 서버로 열린 경우(로컬 server.js, Netlify, Vercel): /api/bus가 .env의 키로 대신 호출한다.
+// 파일을 더블클릭해서 연 경우에만 config.js의 키로 직접 호출한다.
+const USE_PROXY = location.protocol !== 'file:';
 
 async function call(path, params) {
   const qs = Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
