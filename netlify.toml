@@ -1,0 +1,3 @@
+# Netlify 함수 번들에 .env를 같이 넣어 lib/bus.js가 읽을 수 있게 한다
+[functions]
+  included_files = [".env"]
