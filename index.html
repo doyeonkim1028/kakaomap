@@ -142,9 +142,15 @@ function keyParam() {
   return k.includes('%') ? k : encodeURIComponent(k);
 }
 
+// https로 배포된 경우(Vercel/Netlify): http API를 직접 못 부르므로 서버 함수(/api/bus)를 거친다
+const USE_PROXY = location.protocol === 'https:';
+
 async function call(path, params) {
   const qs = Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
-  const res = await fetch(`${API}/${path}?serviceKey=${keyParam()}&resultType=json&${qs}`);
+  const url = USE_PROXY
+    ? `/api/bus?op=${path.split('/').pop()}&${qs}`
+    : `${API}/${path}?serviceKey=${keyParam()}&resultType=json&${qs}`;
+  const res = await fetch(url);
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) throw new Error(data?.message || `HTTP ${res.status}`);
   const h = data.msgHeader;
@@ -169,7 +175,7 @@ async function discoverStops() {
 }
 
 async function refresh() {
-  if (!store.key) {
+  if (!USE_PROXY && !store.key) {
     $('updated').textContent = '서비스키를 입력해 주세요';
     $('settings').open = true;
     return;
@@ -189,7 +195,7 @@ async function refresh() {
   } catch (e) {
     $('status').textContent = `오류: ${e.message}`;
     $('status').className = 'status error';
-    if (e instanceof TypeError) {
+    if (e instanceof TypeError && !USE_PROXY) {
       $('status').textContent += ' (네트워크 문제이거나 https 페이지에서 열었을 수 있어요. 파일을 직접 열거나 http로 열어 주세요.)';
     }
   }
